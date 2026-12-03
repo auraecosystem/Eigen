@@ -154,6 +154,25 @@ void trmv_real_times_complex_fixed_size_all_modes() {
   trmv_real_times_complex_fixed_size<Size, UnitUpper>();
 }
 
+template <int Order>
+void trmv_runtime_column_destination() {
+  using RowMatrix = Matrix<double, Dynamic, Dynamic, RowMajor>;
+  const Matrix<double, Dynamic, Dynamic, Order> lhs = MatrixXd::Random(9, 9);
+  const VectorXd rhs = VectorXd::Random(9);
+  RowMatrix storage = RowMatrix::Ones(9, 3);
+  RowMatrix expected = storage;
+  const MatrixXd lower = lhs.template triangularView<Lower>();
+  expected.col(1) += lower * rhs;
+  auto dst = storage.block(0, 1, 9, 1);
+  dst.noalias() += lhs.template triangularView<Lower>() * rhs;
+  VERIFY_IS_APPROX(storage, expected);
+
+  const MatrixXd unitLower = (2.0 * lhs).template triangularView<UnitLower>();
+  expected.col(1) += unitLower * rhs;
+  dst.noalias() += (2.0 * lhs).template triangularView<UnitLower>() * rhs;
+  VERIFY_IS_APPROX(storage, expected);
+}
+
 EIGEN_DECLARE_TEST(product_trmv) {
   int s = 0;
   for (int i = 0; i < g_repeat; i++) {
@@ -175,6 +194,8 @@ EIGEN_DECLARE_TEST(product_trmv) {
     CALL_SUBTEST_8(trmv_real_times_complex_fixed_size_all_modes<4>());
     CALL_SUBTEST_8(trmv_real_times_complex_fixed_size_all_modes<5>());
   }
+  CALL_SUBTEST_7(trmv_runtime_column_destination<ColMajor>());
+  CALL_SUBTEST_7(trmv_runtime_column_destination<RowMajor>());
   CALL_SUBTEST_7(trmv_negative_stride_destination_all<float>());
   CALL_SUBTEST_7(trmv_negative_stride_destination_all<double>());
   CALL_SUBTEST_7(trmv_negative_stride_destination_all<std::complex<float>>());
