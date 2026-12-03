@@ -995,6 +995,8 @@ struct conservative_resize_like_impl {
   static void run(DenseBase<Derived>& _this, const DenseBase<OtherDerived>& other) {
     if (_this.rows() == other.rows() && _this.cols() == other.cols()) return;
 
+    if (other.cols() > 0 && other.rows() > NumTraits<Index>::highest() / other.cols()) throw_std_bad_alloc();
+
     // Note: Here is space for improvement. Basically, for conservativeResize(Index,Index),
     // neither RowsAtCompileTime or ColsAtCompileTime must be Dynamic. If only one of the
     // dimensions is dynamic, one could use either conservativeResize(Index rows, NoChange_t) or
