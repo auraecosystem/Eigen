@@ -34,6 +34,8 @@ EIGEN_DECLARE_TEST(nestbyvalue) {
     VERIFY_IS_APPROX(b, a.rowwise().reverse().eval() + (a + a).eval());
     // Block expressions work with dense NestByValue.
     VERIFY_IS_APPROX(b, a.nestByValue().rowwise().reverse().eval() + (a.nestByValue() + a.nestByValue()).eval());
+    const auto column = a.nestByValue().col(0);
+    VERIFY_IS_APPROX(column, a.col(0));
     // Expressions without direct access can be nested by value too.
     VERIFY_IS_APPROX(MatrixXd((a + a).nestByValue()), (a + a).eval());
     // select() on a comparison evaluates a rewritten expression, which holds its own copy of these operands.
