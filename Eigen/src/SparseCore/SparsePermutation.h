@@ -87,7 +87,8 @@ struct permutation_matrix_product<ExpressionType, Side, Transposed, SparseShape>
   static constexpr bool NeedInversePermutation = Transposed ? Side == OnTheLeft : Side == OnTheRight;
 
   // A permutation keeps the entry count, which the result's offsets must hold in its index type. The stored
-  // coordinates are converted one by one, so a dimension beyond that type's range is fine when they all fit.
+  // coordinates are checked one by one, so a dimension beyond that type's range is fine when they all fit; dst is
+  // assigned only after the last.
   template <typename ResultIndex>
   static void check_entry_count(const ReturnType& tmp) {
     if (tmp.nonZeros() > sparse_max_stored_entries<ResultIndex>()) throw_std_bad_alloc();
@@ -126,7 +127,7 @@ struct permutation_matrix_product<ExpressionType, Side, Transposed, SparseShape>
       Index end = tmp.isCompressed() ? tmp.outerIndexPtr()[jsrc + 1] : begin + tmp.innerNonZeroPtr()[jsrc];
       Index target = result.outerIndexPtr()[jdst];
       std::transform(tmp.innerIndexPtr() + begin, tmp.innerIndexPtr() + end, result.innerIndexPtr() + target,
-                     [](StorageIndex i) { return convert_index<ResultIndex>(i); });
+                     [](StorageIndex i) { return sparse_stored_index<ResultIndex>(i); });
       smart_copy(tmp.valuePtr() + begin, tmp.valuePtr() + end, result.valuePtr() + target);
     }
     dst = std::move(result);
@@ -166,8 +167,9 @@ struct permutation_matrix_product<ExpressionType, Side, Transposed, SparseShape>
       Index begin = tmp.outerIndexPtr()[j];
       Index end = tmp.isCompressed() ? tmp.outerIndexPtr()[j + 1] : begin + tmp.innerNonZeroPtr()[j];
       Index target = result.outerIndexPtr()[j];
-      std::transform(tmp.innerIndexPtr() + begin, tmp.innerIndexPtr() + end, result.innerIndexPtr() + target,
-                     [&innerPerm](StorageIndex i) { return convert_index<ResultIndex>(innerPerm.indices().coeff(i)); });
+      std::transform(
+          tmp.innerIndexPtr() + begin, tmp.innerIndexPtr() + end, result.innerIndexPtr() + target,
+          [&innerPerm](StorageIndex i) { return sparse_stored_index<ResultIndex>(innerPerm.indices().coeff(i)); });
       smart_copy(tmp.valuePtr() + begin, tmp.valuePtr() + end, result.valuePtr() + target);
     }
     // the inner indices were permuted, and must be sorted
