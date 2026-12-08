@@ -29,35 +29,6 @@ EIGEN_STRONG_INLINE std::complex<T> trsv_multiply(const std::complex<T>& a, cons
   return complex_multiply(a, b);
 }
 
-// Divides by a diagonal coefficient a with a safe reciprocal (see has_safe_reciprocal): x / a = x (1 / a).
-template <typename Scalar>
-struct trsv_inverse {
-  Scalar inverse = Scalar(0);
-  EIGEN_STRONG_INLINE void set(const Scalar& a) { inverse = Scalar(1) / a; }
-  EIGEN_STRONG_INLINE Scalar divide(const Scalar& x) const { return x * inverse; }
-};
-
-// x / a = (x conj(b)) s with b = a / norm1(a) and s = 1 / (|b|^2 norm1(a)). Since norm1(b) = 1 and |b|^2 is in
-// [1/2, 1], no step of s overflows, and each component of x conj(b) is at most max(|Re x|, |Im x|): the quotient
-// overflows only if x / a does, unlike x (1 / a). Only the smaller component of b can underflow, at no cost in normwise
-// accuracy.
-template <typename T>
-struct trsv_inverse<std::complex<T>> {
-  std::complex<T> direction = std::complex<T>(0);
-  T scale = T(0);
-  EIGEN_STRONG_INLINE void set(const std::complex<T>& a) {
-    const T inverseNorm = T(1) / numext::norm1(a);
-    const T re = numext::real(a) * inverseNorm;
-    const T im = numext::imag(a) * inverseNorm;
-    direction = std::complex<T>(re, -im);
-    scale = inverseNorm / (re * re + im * im);
-  }
-  EIGEN_STRONG_INLINE std::complex<T> divide(const std::complex<T>& x) const {
-    const std::complex<T> rotated = complex_multiply(x, direction);
-    return std::complex<T>(numext::real(rotated) * scale, numext::imag(rotated) * scale);
-  }
-};
-
 // Solves the Width x Width diagonal block of tri at (start, start) for x, unrolled: column k = 0, .., Width - 1
 // (Lower) or Width - 1, .., 0 (Upper) divides x[k] by tri(k, k) through inv[k], then subtracts x[k] times the rest of
 // the column from x.
@@ -83,7 +54,7 @@ struct trsv_panel_solve {
   };
 
   template <typename Tri, typename Index, typename Scalar>
-  static EIGEN_ALWAYS_INLINE void run(const Tri& tri, Index start, Scalar* x, const trsv_inverse<Scalar>* inv) {
+  static EIGEN_ALWAYS_INLINE void run(const Tri& tri, Index start, Scalar* x, const diagonal_divider<Scalar>* inv) {
     if (!is_identically_zero(x[kColumn])) {
       EIGEN_IF_CONSTEXPR (!(Mode & UnitDiag)) x[kColumn] = inv[kColumn].divide(x[kColumn]);
       update<kBegin, kEnd>::run(tri, start, x[kColumn], x);
@@ -95,15 +66,15 @@ struct trsv_panel_solve {
 template <int Mode, int Width>
 struct trsv_panel_solve<Mode, Width, Width> {
   template <typename Tri, typename Index, typename Scalar>
-  static EIGEN_ALWAYS_INLINE void run(const Tri&, Index, Scalar*, const trsv_inverse<Scalar>*) {}
+  static EIGEN_ALWAYS_INLINE void run(const Tri&, Index, Scalar*, const diagonal_divider<Scalar>*) {}
 };
 
 // Solves the panel in registers and returns true, unless a diagonal coefficient lacks a safe reciprocal: then it
 // returns false, and the caller divides.
 template <int Mode, int Width, bool SafeDiagonal, typename Tri, typename Index, typename Scalar>
 EIGEN_ALWAYS_INLINE bool trsv_solve_panel_in_registers(const Tri& tri, Index start, Scalar* rhs) {
-  // trsv_inverse initializes its members: under UnitDiag inv is never read, but GCC at -O0 warns that it may be.
-  trsv_inverse<Scalar> inv[Width];
+  // diagonal_divider initializes its members: under UnitDiag inv is never read, but GCC at -O0 warns that it may be.
+  diagonal_divider<Scalar> inv[Width];
   EIGEN_IF_CONSTEXPR (!(Mode & UnitDiag)) {
     EIGEN_IF_CONSTEXPR (!SafeDiagonal) {
       bool safe = true;
