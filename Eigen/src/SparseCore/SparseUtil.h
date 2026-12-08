@@ -113,6 +113,20 @@ EIGEN_STRONG_INLINE StorageIndex sparse_stored_index(Index i) {
   return static_cast<StorageIndex>(i);
 }
 
+// The index type of a copy in the other storage order, which stores the outer positions of its source as inner
+// indices. StorageIndex bounds the stored indices of the source, not its outer dimension, so a type narrower than int
+// becomes Index. Wider types are kept: outgrowing them takes an outer index array of 8 GiB or more, and a stored
+// position beyond them throws.
+template <typename StorageIndex>
+using transposed_storage_index_t = std::conditional_t<(sizeof(StorageIndex) < sizeof(int)), Index, StorageIndex>;
+
+// The SparseMatrix that holds a copy of Source in storage order Order.
+template <class Source, int Order>
+using WithStorageOrder = SparseMatrix<
+    typename Source::Scalar, Order,
+    std::conditional_t<(((traits<Source>::Flags & RowMajorBit) ? RowMajor : ColMajor) != Order),
+                       transposed_storage_index_t<typename Source::StorageIndex>, typename Source::StorageIndex>>;
+
 // Defined in SparseApproxComparisons.h; BlockSparseMatrix.h uses it before that.
 template <typename Scalar, bool = use_scaled_comparison<Scalar>::value>
 struct sparse_approx_comparison;

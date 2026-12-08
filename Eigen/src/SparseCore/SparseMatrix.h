@@ -285,12 +285,14 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
     eigen_assert(row >= 0 && row < rows() && col >= 0 && col < cols());
     const Index outer = IsRowMajor ? row : col;
     const Index inner = IsRowMajor ? col : row;
-    const StorageIndex storedInner = internal::sparse_stored_index<StorageIndex>(inner);
     Index start = m_outerIndex[outer];
     Index end = isCompressed() ? m_outerIndex[outer + 1] : m_outerIndex[outer] + m_innerNonZeros[outer];
     eigen_assert(end >= start && "you probably called coeffRef on a non finalized matrix");
     Index dst = start == end ? end : m_data.searchLowerIndex(start, end, inner);
     if (dst == end) {
+      // Checked only here: an index beyond the range of StorageIndex exceeds every stored one, so it gives dst == end.
+      // Otherwise inner < index(dst) and fits.
+      const StorageIndex storedInner = internal::sparse_stored_index<StorageIndex>(inner);
       Index capacity = m_outerIndex[outer + 1] - end;
       if (capacity > 0) {
         // implies uncompressed: push to back of vector
@@ -1350,11 +1352,10 @@ void set_from_triplets(const InputIterator& begin, const InputIterator& end, Spa
   constexpr bool IsRowMajor = SparseMatrixType::IsRowMajor;
   using Scalar = typename SparseMatrixType::Scalar;
   using StorageIndex = typename SparseMatrixType::StorageIndex;
-  // trmat stores the outer coordinates of mat as inner indices, which need not fit StorageIndex: a type narrower than
-  // int is widened as in WithStorageOrder, and a coordinate beyond a wider one throws.
-  using TrIndex = std::conditional_t<(sizeof(StorageIndex) < sizeof(int)), Index, StorageIndex>;
+  // trmat stores the outer coordinates of mat as inner indices, which need not fit StorageIndex.
+  using TransposedSparseMatrix = WithStorageOrder<SparseMatrixType, IsRowMajor ? ColMajor : RowMajor>;
+  using TrIndex = typename TransposedSparseMatrix::StorageIndex;
   using IndexMap = typename VectorX<TrIndex>::AlignedMapType;
-  using TransposedSparseMatrix = SparseMatrix<Scalar, IsRowMajor ? ColMajor : RowMajor, TrIndex>;
 
   if (begin == end) {
     // Clear out existing data (if any), including the inner non-zero counts of an uncompressed matrix.
@@ -1539,18 +1540,17 @@ void insert_from_triplets_sorted(const InputIterator& begin, const InputIterator
 }
 
 // The two passes of the transposed copy in SparseMatrix::operator=: count(outer) adds the number of entries of each
-// destination vector i to outer[i + 1]; scatter(cursor, ...) appends entry (inner i, outer j) of the source to
-// destination vector i at cursor[i]++. This version reads any sparse expression through its evaluator.
+// destination vector i to outer[i + 1] and returns their total; scatter(cursor, ...) appends entry (inner i, outer j)
+// of the source to destination vector i at cursor[i]++. The caller checks the total: a count can wrap only when the
+// total exceeds the range of DstIndex, and incrementing through Index keeps that wrap a conversion, not an overflow.
+// This version reads any sparse expression through its evaluator.
 template <typename Src, bool HasStorage = has_compressed_access<Src>::value>
 class sparse_transposed_copy_source {
  public:
   explicit sparse_transposed_copy_source(const Src& src) : m_src(src), m_eval(src) {}
 
-  // Adds the entries of each destination vector to outer[i + 1], and throws std::bad_alloc if their total exceeds the
-  // range of DstIndex. A count can wrap only when the total does, so the check after the pass suffices; the counts are
-  // incremented through Index, which keeps that wrap a conversion rather than an overflow.
   template <typename DstIndex>
-  void count(DstIndex* outer) const {
+  Index count(DstIndex* outer) const {
     Index total = 0;
     for (Index j = 0; j < m_src.outerSize(); ++j) {
       for (typename evaluator<Src>::InnerIterator it(m_eval, j); it; ++it, ++total) {
@@ -1558,7 +1558,7 @@ class sparse_transposed_copy_source {
         c = static_cast<DstIndex>(Index(c) + 1);
       }
     }
-    if (total > sparse_max_stored_entries<DstIndex>()) throw_std_bad_alloc();
+    return total;
   }
 
   // Each entry of source vector j stores j as an inner index of the copy. Throws std::bad_alloc if a vector beyond the
@@ -1600,22 +1600,15 @@ class sparse_transposed_copy_source<Src, true> {
         m_values(src.valuePtr()),
         m_vectorNonZeros(m_outer == nullptr ? src.nonZeros() : 0) {}
 
-  // As in the generic source, but the total is known before the counts are taken.
   template <typename DstIndex>
-  void count(DstIndex* outer) const {
-    if (m_outer == nullptr) {
-      check_total<DstIndex>(m_vectorNonZeros);
-      count(outer, 0, m_vectorNonZeros);
-    } else if (m_innerNonZeros == nullptr) {
-      check_total<DstIndex>(convert_index<Index>(m_outer[m_outerSize]) - convert_index<Index>(m_outer[0]));
-      count(outer, convert_index<Index>(m_outer[0]), convert_index<Index>(m_outer[m_outerSize]));
-    } else {
-      Index total = 0;
-      for (Index j = 0; j < m_outerSize; ++j) total += convert_index<Index>(m_innerNonZeros[j]);
-      check_total<DstIndex>(total);
-      for (Index j = 0; j < m_outerSize; ++j)
-        count(outer, convert_index<Index>(m_outer[j]), convert_index<Index>(m_outer[j] + m_innerNonZeros[j]));
-    }
+  Index count(DstIndex* outer) const {
+    if (m_outer == nullptr) return count(outer, 0, m_vectorNonZeros);
+    if (m_innerNonZeros == nullptr)
+      return count(outer, convert_index<Index>(m_outer[0]), convert_index<Index>(m_outer[m_outerSize]));
+    Index total = 0;
+    for (Index j = 0; j < m_outerSize; ++j)
+      total += count(outer, convert_index<Index>(m_outer[j]), convert_index<Index>(m_outer[j] + m_innerNonZeros[j]));
+    return total;
   }
 
   // As in the generic source. A SparseVector has the single outer index 0.
@@ -1641,13 +1634,12 @@ class sparse_transposed_copy_source<Src, true> {
 
  private:
   template <typename DstIndex>
-  static void check_total(Index total) {
-    if (total > sparse_max_stored_entries<DstIndex>()) throw_std_bad_alloc();
-  }
-
-  template <typename DstIndex>
-  void count(DstIndex* outer, Index begin, Index end) const {
-    for (Index p = begin; p < end; ++p) ++outer[m_inner[p] + 1];
+  Index count(DstIndex* outer, Index begin, Index end) const {
+    for (Index p = begin; p < end; ++p) {
+      DstIndex& c = outer[m_inner[p] + 1];
+      c = static_cast<DstIndex>(Index(c) + 1);
+    }
+    return end - begin;
   }
 
   // Appends entries [begin, end) of source vector j.
@@ -1938,7 +1930,7 @@ SparseMatrix<Scalar, Options_, StorageIndex_>::operator=(const SparseMatrixBase<
 
     // outer[i + 1] = number of entries of destination vector i.
     // FIXME: merge the above copy into this pass to avoid iterating twice.
-    source.count(outer);
+    if (source.count(outer) > internal::sparse_max_stored_entries<StorageIndex>()) internal::throw_std_bad_alloc();
 
     // outer[i + 1] = start of vector i; placing the entries of vector i advances it to the start of vector i + 1.
     Index count = 0;
