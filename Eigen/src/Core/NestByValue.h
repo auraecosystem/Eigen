@@ -20,7 +20,7 @@ namespace Eigen {
 namespace internal {
 template <typename ExpressionType>
 struct traits<NestByValue<ExpressionType> > : public traits<ExpressionType> {
-  enum { Flags = traits<ExpressionType>::Flags & ~NestByRefBit };
+  static constexpr int Flags = traits<ExpressionType>::Flags & ~(NestByRefBit | DirectAccessBit);
 };
 }  // namespace internal
 
@@ -85,6 +85,7 @@ namespace internal {
 template <typename ArgType>
 struct evaluator<NestByValue<ArgType> > : public evaluator<ArgType> {
   using Base = evaluator<ArgType>;
+  static constexpr int Flags = Base::Flags & ~DirectAccessBit;
 
   EIGEN_DEVICE_FUNC constexpr explicit evaluator(const NestByValue<ArgType>& xpr) : Base(xpr.nestedExpression()) {}
 };
